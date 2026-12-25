@@ -45,7 +45,7 @@ const canvas=document.getElementById('scene'),ctx=canvas.getContext('2d');
 const $=id=>document.getElementById(id);
 let hp=100,score=0,hits=0,anim=0,shake=0,particles=[],ko=false,koTimer=0,face=0,tilt=0,lean=0,blink=0,comboStep=0;
 let audioCtx=null,kickFrame=0;
-const taunts=['איי! מה נסגר?!','די כבר, יא משוגע!','אמא׳לה, זה כאב!','חכה חכה…','אוי, הגב שלי!','טוב, טוב, הבנתי!'];
+const replyAudio=new Audio('1.wav');
 function sound(kind){
  try{
   audioCtx=audioCtx||new (window.AudioContext||window.webkitAudioContext)();
@@ -59,11 +59,7 @@ function sound(kind){
  }catch(e){}
 }
 function taunt(){
- const line=taunts[Math.floor(Math.random()*taunts.length)];
- $('message').textContent=line;
- if('speechSynthesis' in window){
-  try{speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(line);u.lang='he-IL';u.rate=1.08;u.pitch=1.12;speechSynthesis.speak(u)}catch(e){}
- }
+ try{replyAudio.pause();replyAudio.currentTime=0;const playback=replyAudio.play();if(playback)playback.catch(()=>{});}catch(e){}
 }
 const W=900,H=510;
 function rounded(x,y,w,h,r,color){ctx.fillStyle=color;ctx.beginPath();ctx.roundRect(x,y,w,h,r);ctx.fill()}
