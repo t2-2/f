@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>יאללה כנסו במויאל</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#11131b;color:#fff;font-family:Arial,sans-serif;display:flex;justify-content:center;padding:18px}
+.game{width:min(900px,100%);background:#202433;border:1px solid #424b63;border-radius:20px;padding:16px;box-shadow:0 18px 60px #0008}
+header{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+h1{font-size:clamp(22px,4vw,34px);margin:4px 0 14px}.tag{color:#ffcf70;font-weight:bold}
+.ambulance{border:0;border-radius:13px;background:#e9f4f5;color:#18232b;padding:10px 14px;font-size:17px;font-weight:900;cursor:pointer;box-shadow:0 4px 0 #9eb7bd}
+.ambulance:active,.action:active{transform:translateY(3px);box-shadow:none}
+.bars{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin:8px 0 12px}.barlabel{display:flex;justify-content:space-between;font-size:14px;margin-bottom:5px}.track{height:13px;background:#4a2635;border-radius:20px;overflow:hidden}.fill{height:100%;width:100%;background:#51d69b;transition:width .2s}.enemyfill{background:#ff6676}
+.stage{position:relative;border-radius:16px;overflow:hidden;border:2px solid #59627c;background:#101c2a}
+canvas{display:block;width:100%;height:auto;touch-action:manipulation}
+.overlay{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;font-weight:1000;font-size:clamp(30px,7vw,62px);text-shadow:0 4px 12px #000;pointer-events:none;color:#fff;opacity:0;transition:opacity .15s}
+.controls{display:grid;grid-template-columns:repeat(3,1fr);gap:9px;margin-top:13px}
+.action{border:0;border-radius:13px;padding:14px 8px;font-weight:900;font-size:17px;color:#fff;cursor:pointer;box-shadow:0 4px 0 #151925}
+.punch{background:#c84b5b}.kick{background:#d17b35}.special{background:#6857bd}
+.status{display:flex;justify-content:space-between;gap:8px;margin-top:12px;font-weight:bold;font-size:14px;color:#d7dbea}
+.note{color:#9da8bf;font-size:12px;margin-top:12px;text-align:center}
+@media(max-width:480px){body{padding:8px}.game{padding:10px}.action{font-size:14px;padding:13px 4px}.ambulance{font-size:14px;padding:9px}}
+</style>
+</head>
+<body>
+<main class="game">
+<header><div><div class="tag">משחק מכות בסגנון ארקייד</div><h1>יאללה כנסו במויאל 💥</h1></div><button class="ambulance" id="heal">🚑 אמבולנס – ריפוי</button></header>
+<section class="bars">
+ <div><div class="barlabel"><b>הכוח שלך</b><span id="playerNum">100%</span></div><div class="track"><div class="fill" id="playerBar"></div></div></div>
+ <div><div class="barlabel"><b>מויאל</b><span id="enemyNum">100%</span></div><div class="track"><div class="fill enemyfill" id="enemyBar"></div></div></div>
+</section>
+<div class="stage"><canvas id="scene" width="900" height="510" aria-label="משחק מכות מצויר"></canvas><div class="overlay" id="overlay"></div></div>
+<div class="controls">
+ <button class="action punch" data-hit="punch">👊 אגרוף</button>
+ <button class="action kick" data-hit="kick">🦵 בעיטה</button>
+ <button class="action special" data-hit="combo">💥 קומבו</button>
+</div>
+<div class="status"><span>ניקוד: <b id="score">0</b></span><span id="message">תן מכה כדי להתחיל!</span><span id="hits">מכות: 0</span></div>
+<div class="note">דמות מצוירת מקורית בהשראת התמונה · אפקטים קומיים בלבד</div>
+</main>
+<script>
+(()=>{
+const canvas=document.getElementById('scene'),ctx=canvas.getContext('2d');
+const $=id=>document.getElementById(id);
+let hp=100,score=0,hits=0,anim=0,shake=0,particles=[],ko=false,koTimer=0,face=0,tilt=0,lean=0,blink=0,comboStep=0;
+let audioCtx=null,kickFrame=0;
+const taunts=['איי! מה נסגר?!','די כבר, יא משוגע!','אמא׳לה, זה כאב!','חכה חכה…','אוי, הגב שלי!','טוב, טוב, הבנתי!'];
+function sound(kind){
+ try{
+  audioCtx=audioCtx||new (window.AudioContext||window.webkitAudioContext)();
+  if(audioCtx.state==='suspended')audioCtx.resume();
+  const now=audioCtx.currentTime, o=audioCtx.createOscillator(), g=audioCtx.createGain();
+  o.connect(g);g.connect(audioCtx.destination);
+  const cfg=kind==='kick'?[95,48,.22,'sawtooth']:kind==='combo'?[145,38,.34,'square']:[180,75,.16,'triangle'];
+  o.type=cfg[3];o.frequency.setValueAtTime(cfg[0],now);o.frequency.exponentialRampToValueAtTime(cfg[1],now+cfg[2]);
+  g.gain.setValueAtTime(.0001,now);g.gain.exponentialRampToValueAtTime(.22,now+.012);g.gain.exponentialRampToValueAtTime(.0001,now+cfg[2]);
+  o.start(now);o.stop(now+cfg[2]+.02);
+ }catch(e){}
+}
+function taunt(){
+ const line=taunts[Math.floor(Math.random()*taunts.length)];
+ $('message').textContent=line;
+ if('speechSynthesis' in window){
+  try{speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(line);u.lang='he-IL';u.rate=1.08;u.pitch=1.12;speechSynthesis.speak(u)}catch(e){}
+ }
+}
+const W=900,H=510;
+function rounded(x,y,w,h,r,color){ctx.fillStyle=color;ctx.beginPath();ctx.roundRect(x,y,w,h,r);ctx.fill()}
+function ellipse(x,y,rx,ry,color){ctx.fillStyle=color;ctx.beginPath();ctx.ellipse(x,y,rx,ry,0,0,Math.PI*2);ctx.fill()}
+function line(x1,y1,x2,y2,width,color){ctx.strokeStyle=color;ctx.lineWidth=width;ctx.lineCap='round';ctx.beginPath();ctx.moveTo(x1,y1);ctx.lineTo(x2,y2);ctx.stroke()}
+function drawBackground(){
+ const g=ctx.createLinearGradient(0,0,0,H);g.addColorStop(0,'#14283a');g.addColorStop(.68,'#263348');g.addColorStop(.69,'#34313b');g.addColorStop(1,'#171923');ctx.fillStyle=g;ctx.fillRect(0,0,W,H);
+ // neon frame / arcade backdrop
+ ctx.strokeStyle='#1dd6d0';ctx.lineWidth=7;ctx.shadowColor='#00e5dc';ctx.shadowBlur=18;ctx.strokeRect(55,55,790,225);ctx.shadowBlur=0;
+ for(let i=0;i<8;i++){ctx.fillStyle='rgba(255,255,255,.035)';ctx.fillRect(70+i*100,80,2,180)}
+ ctx.fillStyle='#171923';ctx.fillRect(0,400,W,110);ctx.fillStyle='#626a7c';ctx.fillRect(0,398,W,5);
+ ctx.fillStyle='#ffffff18';ctx.font='bold 24px Arial';ctx.textAlign='center';ctx.fillText('MOYAL ARENA',450,35);
+}
+function drawCharacter(){
+ // Character is constructed from animated vector shapes, not a pasted photo.
+ ctx.save();ctx.translate(505,0);
+ const recoil=lean*(1+Math.sin(anim*.7)*.08);
+ ctx.translate(recoil,0);ctx.rotate(tilt*Math.PI/180);
+ // shadow
+ ellipse(0,414,112,17,'#0006');
+ // legs: the front leg swings out clearly during a kick
+ const kicking=face===3;
+ line(-35,350,-52,402,24,'#252b3a');
+ if(kicking){
+   const phase=Math.max(0,Math.min(1,(kickFrame||0)/18));
+   const footX=48+Math.sin(phase*Math.PI)*145, footY=395-Math.sin(phase*Math.PI)*82;
+   line(34,350,footX,footY,25,'#252b3a');
+   rounded(footX-3,footY-8,55,20,9,'#151923');
+ }else{
+   line(34,350,49,402,24,'#252b3a');
+   rounded(28,392,52,17,8,'#151923');
+ }
+ rounded(-77,392,48,17,8,'#151923');
+ // red v-neck shirt torso
+ ctx.fillStyle='#a91f36';ctx.beginPath();ctx.moveTo(-72,207);ctx.quadraticCurveTo(-92,218,-90,290);ctx.lineTo(-73,365);ctx.quadraticCurveTo(0,385,76,365);ctx.lineTo(91,290);ctx.quadraticCurveTo(90,218,72,207);ctx.lineTo(32,190);ctx.lineTo(0,222);ctx.lineTo(-31,190);ctx.closePath();ctx.fill();
+ // shirt folds
+ line(-53,245,-43,337,4,'#d34a5b');line(48,250,38,344,4,'#771b30');
+ // neck
+ rounded(-22,178,44,44,12,'#bf896e');
+ // arms, one animated to react
+ line(-65,225,-105,290,25,'#bf896e');line(-105,290,-88,328,22,'#bf896e');
+ const armLift=face===2?-18:0;
+ line(65,225,104,276+armLift,25,'#bf896e');line(104,276+armLift,94,316+armLift,22,'#bf896e');
+ // head movement
+ ctx.save();ctx.translate(0,150);ctx.rotate(Math.sin(anim*.16)*.025 + (face===1?-.1:face===2?.08:0));
+ // ears and head
+ ellipse(-83,5,15,23,'#b98269');ellipse(83,5,15,23,'#b98269');
+ ellipse(0,0,83,103,'#c99479');
+ // bald shine
+ ctx.globalAlpha=.22;ellipse(-24,-66,37,17,'#fff0d9');ctx.globalAlpha=1;
+ // brows / eyes
+ const eyeY=-3;
+ line(-51,eyeY-12,-23,eyeY-15,5,'#514039');line(23,eyeY-15,51,eyeY-12,5,'#514039');
+ ellipse(-37,eyeY,8,5,'#f2eee5');ellipse(37,eyeY,8,5,'#f2eee5');
+ ellipse(-36,eyeY,3,4,'#29343a');ellipse(36,eyeY,3,4,'#29343a');
+ // nose
+ line(0,0,-5,20,4,'#98634f');
+ // stubble
+ ctx.strokeStyle='#66534c';ctx.lineWidth=2;for(let i=0;i<19;i++){let x=-35+i*4;line(x,35+Math.abs(x)*.12,x+1,40+Math.abs(x)*.12,1,'#66534c')}
+ // mouth changes with hit reaction
+ if(face===1){ctx.strokeStyle='#542c2b';ctx.lineWidth=5;ctx.beginPath();ctx.arc(0,44,17,.15,Math.PI-.15);ctx.stroke()}
+ else if(face===2){ellipse(0,43,13,17,'#542c2b');ellipse(0,39,7,4,'#fff')}
+ else {ctx.strokeStyle='#75413b';ctx.lineWidth=4;ctx.beginPath();ctx.arc(0,28,28,.25,Math.PI-.25);ctx.stroke()}
+ // comic bruises gradually accumulate
+ if(hits>=2){ellipse(-53,15,12,8,'#76527b99')}
+ if(hits>=4){ellipse(47,18,13,9,'#76527b99')}
+ if(hits>=6){ellipse(0,64,24,5,'#80516a88')}
+ if(hits>=8){line(-67,-15,-45,-20,4,'#9a5d65');}
+ if(hits>=10){ellipse(58,48,17,10,'#80516a99');}
+ if(hits>=12){line(-48,48,-25,54,5,'#8b5366');}
+ if(hits>=14){ellipse(-5,-42,15,8,'#80607899');}
+ // sweat drops
+ if(face>0){ellipse(72,-43,5,10,'#9de8ff');ellipse(-76,-28,4,8,'#9de8ff')}
+ ctx.restore();
+ // necklace
+ line(-25,215,0,262,2,'#d7c18b');line(25,215,0,262,2,'#d7c18b');ellipse(0,264,10,7,'#c4a66d');
+ // name
+ ctx.fillStyle='#fff';ctx.font='bold 23px Arial';ctx.textAlign='center';ctx.fillText('מויאל',0,455);
+ ctx.restore();
+}
+function drawParticles(){
+ particles.forEach(p=>{ctx.globalAlpha=Math.max(0,p.life/35);ctx.font=`bold ${p.size}px Arial`;ctx.textAlign='center';ctx.fillStyle=p.color;ctx.fillText(p.text,p.x,p.y);p.x+=p.vx;p.y+=p.vy;p.life--;});ctx.globalAlpha=1;particles=particles.filter(p=>p.life>0);
+}
+function render(){
+ if(kickFrame>0)kickFrame--;
+ ctx.save();if(shake>0){ctx.translate((Math.random()-.5)*shake,(Math.random()-.5)*shake);shake*=.82;if(shake<.3)shake=0}
+ drawBackground();drawCharacter();drawParticles();
+ if(ko){ctx.fillStyle='#090b13aa';ctx.fillRect(0,0,W,H);ctx.save();ctx.translate(505,350);ctx.rotate(-.22);ctx.fillStyle='#fff';ctx.font='1000 82px Arial';ctx.textAlign='center';ctx.shadowColor='#ff3159';ctx.shadowBlur=22;ctx.fillText('K.O.!',0,0);ctx.restore()}
+ ctx.restore();anim++;requestAnimationFrame(render);
+}
+function updateUI(){
+ $('enemyBar').style.width=hp+'%';$('enemyNum').textContent=hp+'%';$('score').textContent=score;$('hits').textContent='מכות: '+hits;
+}
+function hit(type){
+ if(ko)return;
+ sound(type); if(type==='kick'){kickFrame=18;face=3;} taunt();
+ hits++;let damage=type==='punch'?7:type==='kick'?11:20;
+ hp=Math.max(0,hp-damage);score+=type==='combo'?35:type==='kick'?20:10;
+ face=type==='combo'?2:1;lean=type==='kick'?-23:type==='combo'?20:13;tilt=type==='kick'?7:type==='combo'?-8:4;shake=type==='combo'?17:9;
+ const words=type==='punch'?['בום!','פאק!','טאק!']:type==='kick'?['בעיטה!','וואפ!','בום!']:['קומבו!!!','וואו!','בום בום!'];
+ for(let i=0;i<(type==='combo'?12:6);i++)particles.push({x:505+(Math.random()-.5)*130,y:160+Math.random()*170,vx:(Math.random()-.5)*7,vy:-Math.random()*5-1,life:35,size:18+Math.random()*20,text:words[i%words.length],color:['#ffe16b','#ff8c68','#fff'][i%3]});
+ $('message').textContent=type==='combo'?'קומבו מטורף!':type==='kick'?'בעיטה חזקה!':'פגיעה!';
+ updateUI();
+ setTimeout(()=>{if(!ko){face=0;lean=0;tilt=0}},450);
+ if(hp===0){ko=true;face=2;$('message').textContent='מויאל ב-KO! לחץ על האמבולנס';$('overlay').textContent='K.O.!';$('overlay').style.opacity=1}
+}
+document.querySelectorAll('[data-hit]').forEach(b=>b.addEventListener('click',()=>hit(b.dataset.hit)));
+$('heal').addEventListener('click',()=>{if('speechSynthesis' in window)speechSynthesis.cancel();hp=100;hits=0;ko=false;kickFrame=0;face=0;lean=0;tilt=0;score=Math.max(0,score-10);particles=[];$('overlay').style.opacity=0;$('message').textContent='מויאל חזר לעצמו!';updateUI();});
+render();updateUI();
+})();
+</script>
+</body>
+</html>
